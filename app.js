@@ -523,7 +523,8 @@ async function exportData() {
     if (!done.has(u)) { try { done.set(u, await blobURL(await (await fetch(u)).blob())); } catch { done.set(u, ''); } }
     return done.get(u) ? { d: done.get(u) } : null;
   }));
-  return { kind: 'osan-safety-backup', v: 1, cfg, docs };
+  const conv = async ref => { const u = refURL(ref); if (!u) return null; if (u.startsWith('data:')) return { d: u }; try { return { d: await blobURL(await (await fetch(u)).blob()) }; } catch { return null; } };
+  return { kind: 'osan-safety-backup', v: 1, cfg: await mapRefs(clone(cfg), conv), docs };
 }
 async function exportAll() {
   const list = [...recs.values()]; if (!list.length) return toast('옮길 자료가 없어요');
@@ -553,7 +554,7 @@ async function importData(j, yes) {
       const r = await mapRefs(d, async ref => { if (!ref.d) return ref.g ? ref : null; const b = await (await fetch(ref.d)).blob(); return await storeBlob(b); });
       recs.set(r.id, r); await saveRec(r.id);
     }
-    if (j.cfg && (yes || await ask('현장 설정(공사명·담당자 등)도 가져올까요?', '가져오기'))) await saveCfg(normCfg({ ...j.cfg }));
+    if (j.cfg && (yes || await ask('현장 설정(공사명·담당자 등)도 가져올까요?', '가져오기'))) await saveCfg(normCfg(await mapRefs({ ...j.cfg }, async ref => { if (!ref.d) return ref.g ? ref : null; return await storeBlob(await (await fetch(ref.d)).blob()); })));
     status(); route(); toast(`${todo.length}건을 가져왔어요`); return todo.length;
 }
 
@@ -807,7 +808,7 @@ function loadG(id) {
   gWait.set(id, p); return p;
 }
 let imgTimer = null;
-function imgArrived() { clearTimeout(imgTimer); imgTimer = setTimeout(() => { if (cur && $('#f') && !document.querySelector('.ov')) { rerenderForm(); schedulePreview(); } }, 150); }
+function imgArrived() { clearTimeout(imgTimer); imgTimer = setTimeout(() => { if (cur && $('#f') && !document.querySelector('.ov')) { rerenderForm(); schedulePreview(); } else if (!cur && location.hash === '#settings' && !document.querySelector('.ov')) route(); }, 150); }
 const waitRefs = refs => Promise.all(refs.filter(r => r?.g && !gImg.has(r.g)).map(r => loadG(r.g)));
 async function shrink(file, max = 1600, q = 0.82) {
   let bmp;
@@ -851,12 +852,93 @@ function pickPhotos(max) {
     i.click();
   });
 }
+/* ───────── 등록 서명 (본인이 한 번 직접 서명하거나 본인 서명 사진을 올려 두고 서명란에서 불러옴) ───────── */
+const signs = () => cfg.signs || {};
+const signNames = () => Object.keys(signs()).sort((a, b) => a.localeCompare(b, 'ko'));
+/* "김효성 부장" · "김효성(토공)" 같은 이름에서 등록된 사람 찾기 */
+function signFor(name) {
+  const s = (name || '').replace(/\s+/g, ''); if (!s) return null;
+  const hit = signNames().filter(n => s.includes(n.replace(/\s+/g, ''))).sort((a, b) => b.length - a.length)[0];
+  return hit ? { name: hit, ref: signs()[hit] } : null;
+}
+/* 서명 이미지 다듬기: 흰 배경 → 투명, 글씨 → 진한 색, 여백 잘라내기 */
+async function cleanSign(src, photo) {
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  const k = Math.min(1, 1200 / Math.max(img.width, img.height));
+  const W = Math.round(img.width * k), H = Math.round(img.height * k);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.drawImage(img, 0, 0, W, H); const im = g.getImageData(0, 0, W, H), a = im.data;
+  let thr = 0;
+  if (photo) { let s = 0; for (let i = 0; i < a.length; i += 4) s += a[i] * .3 + a[i + 1] * .59 + a[i + 2] * .11; thr = (s / (a.length / 4)) * 0.72; }
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    if (photo) {
+      const L = a[i] * .3 + a[i + 1] * .59 + a[i + 2] * .11;
+      const al = L < thr ? Math.min(255, Math.round((thr - L) / thr * 255 * 2.2)) : 0;
+      a[i] = a[i + 1] = a[i + 2] = 17; a[i + 3] = al;
+    }
+    if (a[i + 3] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return null;
+  g.putImageData(im, 0, 0);
+  const m = 8; x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(W - 1, x1 + m); y1 = Math.min(H - 1, y1 + m);
+  const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+  o.getContext('2d').drawImage(cv, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  return await new Promise(r => o.toBlob(r, 'image/png'));
+}
+function pickSignPhoto() {
+  return new Promise(ok => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
+    i.onchange = async () => {
+      const f = i.files[0]; if (!f) return ok(null);
+      try { const u = URL.createObjectURL(f); const b = await cleanSign(u, true); URL.revokeObjectURL(u); if (!b) { toast('서명을 찾지 못했어요. 흰 종이에 진하게 쓴 서명을 가까이 찍어 주세요.'); return ok(null); } ok(b); }
+      catch { toast('사진을 읽지 못했어요'); ok(null); }
+    };
+    i.click();
+  });
+}
+async function registerSign(name, how) {
+  name = (name || '').trim(); if (!name) return toast('이름을 먼저 넣어 주세요');
+  let ref = null;
+  if (how === 'photo') {
+    const b = await pickSignPhoto(); if (!b) return;
+    const u = URL.createObjectURL(b);
+    const ov = modal(`<h4>${esc(name)} 서명</h4><p class="muted" style="margin:0">배경을 지운 모습이에요. 서명이 또렷하게 보이면 저장하세요.</p><div class="sgprev"><img src="${u}" alt="서명"></div><div class="row" style="justify-content:flex-end"><button class="btn" data-x="0">취소</button><button class="btn pri" data-x="1">이 서명 저장</button></div>`);
+    const yes = await new Promise(r => ov.addEventListener('click', e => { const x = e.target.dataset.x; if (x) { ov.remove(); r(x === '1'); } }));
+    URL.revokeObjectURL(u); if (!yes) return;
+    toast('서명을 저장하는 중…'); ref = await storeBlob(b);
+  } else {
+    ref = await signPad(`${name} 서명 등록`, null, { register: 1 });
+  }
+  if (!ref || ref === 'skip') return;
+  await saveCfg({ signs: { ...signs(), [name]: ref } });
+  route(); toast(`${name} 서명을 등록했어요`);
+}
+async function useRegistered(name) {
+  const hit = signFor(name);
+  if (hit) return hit.ref;
+  const names = signNames(); if (!names.length) { toast('등록된 서명이 없어요. 현장 설정 → 서명 등록에서 먼저 등록해 주세요.'); return null; }
+  const ov = modal(`<h4>누구의 서명을 넣을까요?</h4><p class="muted" style="margin:0">본인이 확인한 서류에만 넣어 주세요.</p><div class="sglist">${names.map(n => { const u = refURL(signs()[n]); return `<button type="button" class="sgpick" data-n="${esc(n)}"><b>${esc(n)}</b>${u ? `<img src="${esc(u)}" alt="">` : ''}</button>`; }).join('')}</div><div class="row" style="justify-content:flex-end"><button class="btn" data-x="no">취소</button></div>`);
+  return await new Promise(r => ov.addEventListener('click', e => {
+    const b = e.target.closest('[data-n]'); if (b) { ov.remove(); r(signs()[b.dataset.n] || null); return; }
+    if (e.target.dataset.x === 'no') { ov.remove(); r(null); }
+  }));
+}
+function signsHTML() {
+  const names = signNames();
+  return `<h3 class="sec">서명 등록</h3><p>각 사람이 <b>본인 서명</b>을 한 번 직접 하거나, 흰 종이에 쓴 본인 서명을 사진으로 올려 두세요. 서류의 서명란에서 [등록된 서명]을 누르면 이름에 맞는 서명이 들어가요.</p>
+  ${names.length ? `<div class="sglist">${names.map(n => { const u = refURL(signs()[n]); return `<div class="sgitem"><b>${esc(n)}</b><div class="sg">${u ? `<img src="${esc(u)}" alt="${esc(n)} 서명">` : '불러오는 중'}</div><div class="row"><button class="btn sm" data-x="sgdraw" data-n="${esc(n)}">다시 서명</button><button class="btn sm" data-x="sgphoto" data-n="${esc(n)}">사진으로</button><button class="btn sm del" data-x="sgdel" data-n="${esc(n)}">지우기</button></div></div>`; }).join('')}</div>` : '<div class="empty" style="padding:14px">아직 등록된 서명이 없어요.</div>'}
+  <div class="row" style="margin-top:10px"><input id="sgname" placeholder="이름 (예: 김효성)" style="flex:1;min-width:140px"><button class="btn pri" data-x="sgdraw">직접 서명해서 등록</button><button class="btn" data-x="sgphoto">서명 사진 올리기</button></div>`;
+}
+
 /* seq: { n, total } 이면 연속 서명 모드 (건너뛰기 · 그만 버튼) */
-function signPad(who, seq) {
+function signPad(who, seq, opt = {}) {
+  const reg = !opt.register && opt.name ? signFor(opt.name) : null;
   return new Promise(ok => {
     const ov = modal(`<h4>${esc(who || '서명')}${seq ? ` <small class="muted">${seq.n} / ${seq.total}</small>` : ''}</h4><p class="muted" style="margin:0">${seq ? '본인이 직접 서명한 뒤 다음 사람에게 넘겨 주세요.' : '아래 칸에 손가락이나 마우스로 서명해 주세요.'}</p><canvas class="pad" id="pad"></canvas>
-      <div class="row"><button class="btn" data-x="clr">다시 쓰기</button><span style="flex:1"></span>${seq ? '<button class="btn" data-x="no">그만</button><button class="btn" data-x="skip">건너뛰기</button>' : '<button class="btn" data-x="no">취소</button>'}<button class="btn pri" data-x="ok">${seq && seq.n < seq.total ? '저장 → 다음 사람' : '서명 저장'}</button></div>`);
-    ov.addEventListener('click', e => { if (e.target.dataset.x === 'skip') { ov.remove(); ok('skip'); } });
+      <div class="row"><button class="btn" data-x="clr">다시 쓰기</button><span style="flex:1"></span>${reg ? `<button class="btn" data-x="reg">등록된 서명 (${esc(reg.name)})</button>` : ''}${seq ? '<button class="btn" data-x="no">그만</button><button class="btn" data-x="skip">건너뛰기</button>' : '<button class="btn" data-x="no">취소</button>'}<button class="btn pri" data-x="ok">${seq && seq.n < seq.total ? '저장 → 다음 사람' : '서명 저장'}</button></div>`);
+    ov.addEventListener('click', e => { if (e.target.dataset.x === 'skip') { ov.remove(); ok('skip'); } if (e.target.dataset.x === 'reg') { ov.remove(); ok(reg.ref); } });
     const cv = $('#pad', ov), dpr = devicePixelRatio || 1; const W = cv.clientWidth, H = cv.clientHeight;
     cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr); g.lineWidth = 2.6; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#111';
     let on = false, used = false, lx = 0, ly = 0;
@@ -868,7 +950,7 @@ function signPad(who, seq) {
       const x = e.target.dataset.x; if (!x) return;
       if (x === 'clr') { g.clearRect(0, 0, W, H); used = false; }
       if (x === 'no') { ov.remove(); ok(undefined); }
-      if (x === 'ok') { if (!used) return toast('서명을 먼저 해 주세요'); const b = await new Promise(r => cv.toBlob(r, 'image/png')); ov.remove(); ok(await storeBlob(b)); }
+      if (x === 'ok') { if (!used) return toast('서명을 먼저 해 주세요'); let b = await new Promise(r => cv.toBlob(r, 'image/png')); if (opt.register) { const u = URL.createObjectURL(b); b = (await cleanSign(u, false)) || b; URL.revokeObjectURL(u); } ov.remove(); ok(await storeBlob(b)); }
     });
   });
 }
@@ -949,6 +1031,7 @@ function viewSettings() {
   <label class="fld"><span>TBM 투입인원 기본값 (한 줄에 하나)</span><textarea data-c="people" rows="4">${esc(cfg.people)}</textarea></label>
   <label class="fld"><span>TBM 투입장비 기본값 (한 줄에 하나)</span><textarea data-c="equip" rows="4">${esc(cfg.equip)}</textarea></label></div>
   <div class="row" style="margin-top:14px"><button class="btn pri" data-x="cfg">저장</button></div>
+  ${signsHTML()}
   <h3 class="sec">저장 위치</h3><p>${S.mode === 'gas' ? '구글 드라이브에 저장돼요. 서류 내용은 "안전서류 데이터" 시트에, 사진·서명은 "안전서류 사진" 폴더에 쌓여요. 인터넷이 끊겨도 이 기기에 보관했다가 연결되면 올려요.</p><div class="row"><button class="btn" data-x="logout">이 기기에서 비밀번호 지우기</button></div><p>' : S.mode === 'db' ? '공유 저장소에 저장돼요. 같은 링크를 휴대폰과 PC에서 열면 같은 자료가 보여요.' : '지금은 이 기기의 브라우저에만 저장돼요. claude.ai에 로그인한 상태로 이 링크를 열면 공유 저장소를 써요.'}</p>
   <h3 class="sec">자료 옮기기</h3>${S.mode === 'gas' ? '<p>Claude 버전에서 내보낸 자료 파일(.json)을 가져와요. 사진과 서명도 구글 드라이브로 옮겨져요.</p><div class="row"><button class="btn pri" data-x="import">자료 가져오기</button></div>' : '<p>모든 서류와 사진·서명을 파일 하나로 내보내요. 구글 버전 앱의 [현장 설정 → 자료 가져오기]에서 이 파일을 넣으면 옮겨져요.</p><div class="row"><button class="btn pri" data-x="export">자료 내보내기</button></div>'}`;
 }
@@ -961,16 +1044,21 @@ function photoHTML(path, ref, label) {
   return `<div class="photo"><div class="ph">${u ? `<img src="${esc(u)}" alt="${esc(label || '사진')}">` : `<div class="lbl">사진 없음</div>`}</div>
   <div class="row"><button type="button" class="btn sm" data-act="photo" data-p="${esc(path)}">${u ? '사진 바꾸기' : '사진 넣기'}</button>${u ? `<button type="button" class="btn sm del" data-act="clear" data-p="${esc(path)}">지우기</button>` : ''}</div></div>`;
 }
-function signHTML(path, ref, who) {
-  const u = refURL(ref);
-  return `<div class="sign"><div class="sg">${u ? `<img src="${esc(u)}" alt="서명">` : '서명 없음'}</div><button type="button" class="btn sm" data-act="sign" data-p="${esc(path)}" data-who="${esc(who || '')}">${u ? '다시 서명' : '서명하기'}</button>${u ? `<button type="button" class="btn sm del" data-act="clear" data-p="${esc(path)}">지우기</button>` : ''}</div>`;
+function signHTML(path, ref, who, name) {
+  const u = refURL(ref), has = signNames().length;
+  return `<div class="sign"><div class="sg">${u ? `<img src="${esc(u)}" alt="서명">` : '서명 없음'}</div><button type="button" class="btn sm" data-act="sign" data-p="${esc(path)}" data-who="${esc(who || '')}" data-nm="${esc(name || '')}">${u ? '다시 서명' : '서명하기'}</button>${has ? `<button type="button" class="btn sm" data-act="signreg" data-p="${esc(path)}" data-nm="${esc(name || '')}">등록된 서명</button>` : ''}${u ? `<button type="button" class="btn sm del" data-act="clear" data-p="${esc(path)}">지우기</button>` : ''}</div>`;
+}
+/* 서명 칸(sX)에 맞는 이름 칸(nX) 찾기 */
+function signName(k) {
+  const d = cur?.data || {}; if (k === 's1' && cur?.type === 'edu') return d.name || '';
+  const n = 'n' + k.slice(1); return typeof d[n] === 'string' ? d[n] : '';
 }
 function cellHTML(f, c, row, i) {
   const p = `${f.k}.${i}.${c.k}`, v = row[c.k];
   const w = c.w === 2 ? ' w2' : '';
   let inner;
   switch (c.t) {
-    case 'sign': inner = signHTML(p, v, row.name ? `${row.name} 서명` : '서명'); break;
+    case 'sign': inner = signHTML(p, v, row.name ? `${row.name} 서명` : '서명', row.name); break;
     case 'photo': inner = photoHTML(p, v); break;
     case 'check': inner = `<button type="button" class="chip${v ? ' on' : ''}" data-act="tog" data-p="${p}">${v ? '확인' : '미확인'}</button>`; break;
     case 'radio': inner = `<div class="chips">${c.o.map(o => `<button type="button" class="chip${v === o ? ' on' : ''}" data-act="pick" data-p="${p}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`; break;
@@ -1023,7 +1111,7 @@ function fieldHTML(f, d) {
     case 'radio': return labelWrap(f, `<div class="chips">${f.o.map(o => `<button type="button" class="chip${v === o ? ' on' : ''}" data-act="pick" data-p="${f.k}" data-v="${esc(o)}" data-reset="${f.reset || ''}">${esc(o)}</button>`).join('')}</div>`);
     case 'checks': return labelWrap({ ...f, l: f.l || '' }, `<div class="chips">${f.o.map(o => `<button type="button" class="chip${(v || []).includes(o) ? ' on' : ''}" data-act="multi" data-p="${f.k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`, ' chk');
     case 'photo': return labelWrap(f, photoHTML(f.k, v, f.l));
-    case 'sign': return labelWrap(f, signHTML(f.k, v, f.l));
+    case 'sign': return labelWrap(f, signHTML(f.k, v, f.l, signName(f.k)));
     case 'table': return tableHTML(f, v || []);
     default: return labelWrap(f, `<input type="${f.t || 'text'}" data-p="${f.k}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.t === 'number' ? ' inputmode="numeric"' : ''}>`);
   }
@@ -1380,6 +1468,8 @@ document.addEventListener('click', async e => {
     if (x === 'import') importAll();
     if (x === 'logout') { if (await ask('이 기기에서 비밀번호를 지울까요? 다음에 열 때 다시 넣어야 해요.', '지우기', 1)) { localStorage.removeItem(LPIN); location.reload(); } }
     if (x === 'boot-worker' || x === 'boot-machine') bootRoster(x.slice(5));
+    if (x === 'sgdraw' || x === 'sgphoto') { await registerSign(xb.dataset.n || $('#sgname')?.value, x === 'sgdraw' ? 'draw' : 'photo'); return; }
+    if (x === 'sgdel') { const n = xb.dataset.n; if (await ask(`${n} 님의 등록 서명을 지울까요? 이미 넣은 서류의 서명은 그대로예요.`, '지우기', 1)) { const s = { ...signs() }; delete s[n]; await saveCfg({ signs: s }); route(); } return; }
     if (!cur) return;
     if (x === 'pv') { pvOpen = !pvOpen; $('#pv').hidden = !pvOpen; xb.textContent = pvOpen ? '미리보기 닫기' : '미리보기'; if (pvOpen) renderPreview(); }
     if (x === 'xlsx') exportDoc('xlsx');
@@ -1397,7 +1487,8 @@ document.addEventListener('click', async e => {
   if (a === 'add') { const f = flatSchema(cur.type).find(f => f.k === b.dataset.k); const row = {}; f.cols.forEach(c => row[c.k] = c.t === 'sign' || c.t === 'photo' ? null : c.t === 'check' ? false : ''); (cur.data[f.k] = cur.data[f.k] || []).push(row); touch(); rerenderForm(); }
   if (a === 'del') { const arr = cur.data[b.dataset.k]; const row = arr[+b.dataset.i]; const filled = Object.values(row).some(v => v && v !== ''); if (filled && !(await ask(`${+b.dataset.i + 1}번 줄을 지울까요?`, '지우기', 1))) return; arr.splice(+b.dataset.i, 1); touch(); rerenderForm(); }
   if (a === 'photo') { const ref = await pickPhoto(); if (ref) { setP(p, ref); rerenderForm(); toast('사진을 넣었어요'); } }
-  if (a === 'sign') { const ref = await signPad(b.dataset.who); if (ref) { setP(p, ref); rerenderForm(); } }
+  if (a === 'sign') { const ref = await signPad(b.dataset.who, null, { name: b.dataset.nm }); if (ref) { setP(p, ref); rerenderForm(); } }
+  if (a === 'signreg') { const ref = await useRegistered(b.dataset.nm); if (ref) { setP(p, ref); rerenderForm(); toast('등록된 서명을 넣었어요'); } }
   if (a === 'clear') { if (await ask('지울까요?', '지우기', 1)) { setP(p, null); rerenderForm(); } }
   if (a === 'fold') { foldOpen.has(b.dataset.k) ? foldOpen.delete(b.dataset.k) : foldOpen.add(b.dataset.k); rerenderForm(); }
   if (a === 'quick') {
@@ -1419,7 +1510,7 @@ document.addEventListener('click', async e => {
     const todo = (cur.data[f.k] || []).filter(x => (x.name || '').trim() && !x[sc]);
     let n = 0;
     for (const row of todo) {
-      n++; const ref = await signPad(`${row.name}${row.job ? ' (' + row.job + ')' : ''} 서명`, { n, total: todo.length });
+      n++; const ref = await signPad(`${row.name}${row.job ? ' (' + row.job + ')' : ''} 서명`, { n, total: todo.length }, { name: row.name });
       if (ref === undefined) break; if (ref === 'skip' || !ref) continue;
       row[sc] = ref; touch();
     }
@@ -1453,7 +1544,7 @@ addEventListener('pagehide', () => { if (pending.size) flush(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && pending.size) flush(); });
 
 /* 로컬 시험용 (배포 화면에서는 쓰지 않음) */
-if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__t = { T, recs, toXLSX, toPDF, get cur() { return cur; }, cfg: () => cfg, sheetHTML, exportData, importData };
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__t = { T, recs, toXLSX, toPDF, get cur() { return cur; }, cfg: () => cfg, sheetHTML, exportData, importData, cleanSign, storeBlob, saveCfg, signFor };
 
 /* ───────── 시작 ───────── */
 fetch('specs.json').then(r => r.json()).then(j => {

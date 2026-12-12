@@ -508,6 +508,55 @@ function pickRoster(kind, multi, already = new Set()) {
   });
 }
 
+/* ───────── 자료 옮기기 (Claude 버전 → 구글 버전) ───────── */
+const isRef = v => v && typeof v === 'object' && !Array.isArray(v) && (('a' in v) || ('d' in v) || ('g' in v)) && Object.keys(v).length === 1;
+async function mapRefs(v, fn) {
+  if (isRef(v)) return await fn(v);
+  if (Array.isArray(v)) { const o = []; for (const x of v) o.push(await mapRefs(x, fn)); return o; }
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = await mapRefs(x, fn); return o; }
+  return v;
+}
+async function exportData() {
+  const list = [...recs.values()], done = new Map(), docs = [];
+  for (const r of list) docs.push(await mapRefs(clone(r), async ref => {
+    const u = refURL(ref); if (!u) return null; if (u.startsWith('data:')) return { d: u };
+    if (!done.has(u)) { try { done.set(u, await blobURL(await (await fetch(u)).blob())); } catch { done.set(u, ''); } }
+    return done.get(u) ? { d: done.get(u) } : null;
+  }));
+  return { kind: 'osan-safety-backup', v: 1, cfg, docs };
+}
+async function exportAll() {
+  const list = [...recs.values()]; if (!list.length) return toast('옮길 자료가 없어요');
+  toast(`자료 ${list.length}건과 사진을 묶는 중…`);
+  try {
+    const data = await exportData();
+    const p = P(today());
+    await saveFile(`안전서류_자료옮기기_${p.y}${String(p.m).padStart(2, '0')}${String(p.d).padStart(2, '0')}.json`, new TextEncoder().encode(JSON.stringify(data)));
+  } catch (e) { toast('묶지 못했어요: ' + (e?.message || e)); }
+}
+function importAll() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
+  i.onchange = async () => {
+    const f = i.files[0]; if (!f) return;
+    let j; try { j = JSON.parse(await f.text()); } catch { return toast('파일을 읽지 못했어요'); }
+    await importData(j);
+  };
+  i.click();
+}
+async function importData(j, yes) {
+    if (j?.kind !== 'osan-safety-backup' || !Array.isArray(j.docs)) return toast('안전서류 자료 파일이 아니에요');
+    const todo = j.docs.filter(d => d?.id && T[d.type] && !((recs.get(d.id)?.updatedAt || 0) >= (d.updatedAt || 0)));
+    if (!yes && !(await ask(`자료 ${todo.length}건을 가져올까요? (이미 있는 같은 서류 ${j.docs.length - todo.length}건은 건너뜀)`, '가져오기'))) return;
+    let n = 0;
+    for (const d of todo) {
+      n++; status(`가져오는 중 ${n}/${todo.length}`);
+      const r = await mapRefs(d, async ref => { if (!ref.d) return ref.g ? ref : null; const b = await (await fetch(ref.d)).blob(); return await storeBlob(b); });
+      recs.set(r.id, r); await saveRec(r.id);
+    }
+    if (j.cfg && (yes || await ask('현장 설정(공사명·담당자 등)도 가져올까요?', '가져오기'))) await saveCfg({ ...j.cfg });
+    status(); route(); toast(`${todo.length}건을 가져왔어요`); return todo.length;
+}
+
 function addRoster(kind, x) {
   const data = kind === 'worker'
     ? { ...T.worker.blank(), name: (x.name || '').trim(), job: x.job || '', org: x.org || '', phone: x.phone || '010-', birth: x.birth || '', basicNo: x.basicNo || '' }
@@ -890,7 +939,8 @@ function viewSettings() {
   <label class="fld"><span>TBM 투입인원 기본값 (한 줄에 하나)</span><textarea data-c="people" rows="4">${esc(cfg.people)}</textarea></label>
   <label class="fld"><span>TBM 투입장비 기본값 (한 줄에 하나)</span><textarea data-c="equip" rows="4">${esc(cfg.equip)}</textarea></label></div>
   <div class="row" style="margin-top:14px"><button class="btn pri" data-x="cfg">저장</button></div>
-  <h3 class="sec">저장 위치</h3><p>${S.mode === 'gas' ? '구글 드라이브에 저장돼요. 서류 내용은 "안전서류 데이터" 시트에, 사진·서명은 "안전서류 사진" 폴더에 쌓여요. 인터넷이 끊겨도 이 기기에 보관했다가 연결되면 올려요.</p><div class="row"><button class="btn" data-x="logout">이 기기에서 비밀번호 지우기</button></div><p>' : S.mode === 'db' ? '공유 저장소에 저장돼요. 같은 링크를 휴대폰과 PC에서 열면 같은 자료가 보여요.' : '지금은 이 기기의 브라우저에만 저장돼요. claude.ai에 로그인한 상태로 이 링크를 열면 공유 저장소를 써요.'}</p>`;
+  <h3 class="sec">저장 위치</h3><p>${S.mode === 'gas' ? '구글 드라이브에 저장돼요. 서류 내용은 "안전서류 데이터" 시트에, 사진·서명은 "안전서류 사진" 폴더에 쌓여요. 인터넷이 끊겨도 이 기기에 보관했다가 연결되면 올려요.</p><div class="row"><button class="btn" data-x="logout">이 기기에서 비밀번호 지우기</button></div><p>' : S.mode === 'db' ? '공유 저장소에 저장돼요. 같은 링크를 휴대폰과 PC에서 열면 같은 자료가 보여요.' : '지금은 이 기기의 브라우저에만 저장돼요. claude.ai에 로그인한 상태로 이 링크를 열면 공유 저장소를 써요.'}</p>
+  <h3 class="sec">자료 옮기기</h3>${S.mode === 'gas' ? '<p>Claude 버전에서 내보낸 자료 파일(.json)을 가져와요. 사진과 서명도 구글 드라이브로 옮겨져요.</p><div class="row"><button class="btn pri" data-x="import">자료 가져오기</button></div>' : '<p>모든 서류와 사진·서명을 파일 하나로 내보내요. 구글 버전 앱의 [현장 설정 → 자료 가져오기]에서 이 파일을 넣으면 옮겨져요.</p><div class="row"><button class="btn pri" data-x="export">자료 내보내기</button></div>'}`;
 }
 
 /* ───────── 편집 화면 ───────── */
@@ -1316,6 +1366,8 @@ document.addEventListener('click', async e => {
     const x = xb.dataset.x;
     if (x === 'cfg') { const n = {}; $$('#cfgf [data-c]').forEach(i => n[i.dataset.c] = i.value); saveCfg(n); }
     if (x === 'ledger') exportLedger();
+    if (x === 'export') exportAll();
+    if (x === 'import') importAll();
     if (x === 'logout') { if (await ask('이 기기에서 비밀번호를 지울까요? 다음에 열 때 다시 넣어야 해요.', '지우기', 1)) { localStorage.removeItem(LPIN); location.reload(); } }
     if (x === 'boot-worker' || x === 'boot-machine') bootRoster(x.slice(5));
     if (!cur) return;
@@ -1391,7 +1443,7 @@ addEventListener('pagehide', () => { if (pending.size) flush(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && pending.size) flush(); });
 
 /* 로컬 시험용 (배포 화면에서는 쓰지 않음) */
-if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__t = { T, recs, toXLSX, toPDF, get cur() { return cur; }, cfg: () => cfg, sheetHTML };
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__t = { T, recs, toXLSX, toPDF, get cur() { return cur; }, cfg: () => cfg, sheetHTML, exportData, importData };
 
 /* ───────── 시작 ───────── */
 fetch('specs.json').then(r => r.json()).then(j => {

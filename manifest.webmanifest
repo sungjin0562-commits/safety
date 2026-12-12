@@ -1,0 +1,30 @@
+{
+ "name": "오산청학지구 안전서류",
+ "short_name": "안전서류",
+ "description": "TBM·위험성평가·작업허가·교육·안전신고 서류 작성",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#1e2328",
+ "theme_color": "#1e2328",
+ "lang": "ko",
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-mask.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}

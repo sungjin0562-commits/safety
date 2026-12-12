@@ -26,7 +26,7 @@ const tv = (k, a) => (SPECS?.[k]?.cells?.[a]?.v ?? '').toString();
 /* ───────── 현장 기본값 ───────── */
 const DEF_CFG = {
   siteFull: '오산청학지구 토양오염 정화공사', site: '오산청학지구', company: '동명엔터프라이즈', addr: '오산시 청학동 188',
-  agent: '최성진', sup: '김효성', tbmPlace: '현장사무실 앞', tbmTime: '07:00 ~ 07:10', tbmLeader: '관리감독자(토공 소장)',
+  agent: '최성진', sup: '유재광', sub: '김효성', rep: '유종호', agentT: '선임', supT: '선임', subT: '부장', cfgV: 3, tbmPlace: '현장사무실 앞', tbmTime: '07:00 ~ 07:10', tbmLeader: '관리감독자(토공 소장)',
   people: '현장대리인 1명\n공사팀장 1명\n토공소장 1명\n신호수 2명', equip: '굴삭기 2대\n덤프 25톤 50대\n살수차 1대'
 };
 
@@ -137,7 +137,7 @@ T.risk = {
     { k: 'att', t: 'table', max: 30, add: '참석자 추가', roster: 'worker', cols: [{ k: 'job', l: '직종' }, { k: 'name', l: '성명' }, { k: 'sign', l: '서명', t: 'sign' }] }
   ],
   blank: (c, last) => ({
-    kind: last ? '수시' : '최초', date: today(), note: '', team: last?.team || tv('risk', 'C6') || `현장대리인 : ${c.agent}             관리감독자(토공 소장) : ${c.sup}`,
+    kind: last ? '수시' : '최초', date: today(), note: '', team: last?.team?.includes('안전보건관리책임자') ? last.team : riskTeam(c),
     rows: clone(last?.rows) || LIB.slice(0, 21).map(x => ({ w: x.w, h: x.h, cur: x.cur, l: x.l, s: x.s, m: x.m, l2: x.l2, who: x.who })),
     shDate: today(), shTime: '', shText: '', att: (last?.att || []).map(a => ({ job: a.job, name: a.name, sign: null }))
   }),
@@ -195,9 +195,9 @@ T.permit = {
     const used = new Set([...recs.values()].filter(x => x.type === 'permit').map(x => x.data.no));
     let no = base, i = 2; while (used.has(no)) no = `${base}-${i++}`;
     const kind = last?.kind || '굴착작업';
-    return { kind, no, date: today(), start: '07:00', end: '17:00', place: last?.place || c.addr + ', 오염부지', mgr: last?.mgr || c.sup,
+    return { kind, no, date: today(), start: '07:00', end: '17:00', place: last?.place || c.addr + ', 오염부지', mgr: last?.mgr || c.sub,
       content: last?.content || '', n: last?.n || '', equip: last?.equip || '', items: permitItems(kind), extra: '',
-      nApp: c.sup, sApp: null, nChk: c.sup, sChk: null, nPer: c.agent, sPer: null, doneTime: '', nDone: '', clean: [], sDone: null };
+      nApp: c.sub, sApp: null, nChk: c.sup, sChk: null, nPer: c.agent, sPer: null, doneTime: '', nDone: '', clean: [], sDone: null };
   },
   out: (r, c) => {
     const d = r.data, b = new Bld(PERMIT_KINDS[d.kind] || 'permit_dig');
@@ -245,14 +245,14 @@ T.plan = {
     { t: 'h', l: '작성 · 검토 · 승인' },
     { k: 'wDate', l: '작성일', t: 'date', wide: 1 },
     { k: 'nW', l: '작성자(협력업체)' }, { k: 'sW', l: '작성자 서명', t: 'sign' },
-    { k: 'nR', l: '검토(안전관리자)' }, { k: 'sR', l: '검토 서명', t: 'sign' },
-    { k: 'nA', l: '승인(현장대리인)' }, { k: 'sA', l: '승인 서명', t: 'sign' },
+    { k: 'nR', l: '검토(관리감독자)' }, { k: 'sR', l: '검토 서명', t: 'sign' },
+    { k: 'nA', l: '승인(안전보건관리책임자)' }, { k: 'sA', l: '승인 서명', t: 'sign' },
     { t: 'h', l: '근로자 주지 확인서' },
     { k: 'ackDate', l: '주지 일자', t: 'date', wide: 1 },
     { k: 'ack', t: 'table', max: 25, add: '근로자 추가', roster: 'worker', cols: [{ k: 'org', l: '소속' }, { k: 'name', l: '성명' }, { k: 'job', l: '직종' }, { k: 'sign', l: '서명', t: 'sign' }] },
     { k: 'nK1', l: '주지자' }, { k: 'sK1', l: '주지자 서명', t: 'sign' },
-    { k: 'nK2', l: '안전관리자' }, { k: 'sK2', l: '안전관리자 서명', t: 'sign' },
-    { k: 'nK3', l: '현장대리인' }, { k: 'sK3', l: '현장대리인 서명', t: 'sign' }
+    { k: 'nK2', l: '관리감독자' }, { k: 'sK2', l: '관리감독자 서명', t: 'sign' },
+    { k: 'nK3', l: '안전보건관리책임자' }, { k: 'sK3', l: '안전보건관리책임자 서명', t: 'sign' }
   ],
   blank: (c, last) => ({
     work: last?.work || '', place: last?.place || c.addr, d1: today(), d2: today(), time: '07:00 ~ 17:00', n: '',
@@ -260,9 +260,9 @@ T.plan = {
     sv: PLAN_SURVEY().map(t => ({ t, res: '양호', act: '' })), route: null,
     steps: [40, 41, 42, 43, 44, 45].map(r => ({ t: tv('plan', 'B' + r) })),
     risks: [49, 50, 51, 52, 53, 54, 55, 56].map(r => ({ r: tv('plan', 'B' + r), m: tv('plan', 'E' + r) })),
-    ins: PLAN_INS(), cmd: c.sup, guide: '', sig: ['수신호', '무전기'], sigEtc: '',
-    wDate: today(), nW: '', sW: null, nR: c.sup, sR: null, nA: c.agent, sA: null,
-    ackDate: today(), ack: [], nK1: c.sup, sK1: null, nK2: '', sK2: null, nK3: c.agent, sK3: null
+    ins: PLAN_INS(), cmd: c.sub, guide: '', sig: ['수신호', '무전기'], sigEtc: '',
+    wDate: today(), nW: c.sub, sW: null, nR: c.sup, sR: null, nA: c.agent, sA: null,
+    ackDate: today(), ack: [], nK1: c.sub, sK1: null, nK2: c.sup, sK2: null, nK3: c.agent, sK3: null
   }),
   out: (r, c) => {
     const d = r.data, eq = d.eq || [], n = Math.max(0, eq.length - 4);
@@ -318,7 +318,7 @@ T.edu = {
     { k: 'sDate', l: '확인일', t: 'date', wide: 1 },
     { k: 's1', l: '교육이수·보호구수령자 서명', t: 'sign' }, { k: 'n2', l: '교육 실시자' }, { k: 's2', l: '교육 실시자 서명', t: 'sign' },
     { k: 'n3', l: '보호구 지급자' }, { k: 's3', l: '보호구 지급자 서명', t: 'sign' },
-    { k: 'n4', l: '안전관리자(확인)' }, { k: 's4', l: '안전관리자 서명', t: 'sign' },
+    { k: 'n4', l: '안전보건관리책임자(확인)' }, { k: 's4', l: '안전보건관리책임자 서명', t: 'sign' },
     { t: 'h', l: '5. 사진' },
     { k: 'pEdu', l: '교육 실시 사진', t: 'photo' }, { k: 'pCert', l: '기초안전보건교육 이수증', t: 'photo' }
   ],
@@ -326,7 +326,7 @@ T.edu = {
     company: last?.company || '', name: '', birth: '', job: '', phone: '010-', face: null,
     date: today(), place: '현장사무실', start: '07:00', end: '08:00', cls: '일용근로자 채용 시 교육(1시간 이상)', basic: '이수증 확인', basicNo: '',
     items: EDU_ITEMS(), ppe: PPE.map((it, i) => ({ it, sp: tv('edu', colL(i + 2) + '25'), q: '', d: '' })),
-    sDate: today(), s1: null, n2: last?.n2 || c.sup, s2: null, n3: last?.n3 || c.sup, s3: null, n4: last?.n4 || c.agent, s4: null, pEdu: null, pCert: null
+    sDate: today(), s1: null, n2: last?.n2 || c.sub, s2: null, n3: last?.n3 || c.sub, s3: null, n4: last?.n4 || c.agent, s4: null, pEdu: null, pCert: null
   }),
   out: (r, c) => {
     const d = r.data, b = new Bld('edu'), p = P(d.date);
@@ -367,7 +367,7 @@ T.meeting = {
     { k: 'p1', l: '회의 사진 1', t: 'photo' }, { k: 'p2', l: '회의 사진 2', t: 'photo' }
   ],
   blank: (c, last) => ({
-    kind: '정기', date: today(), place: '현장사무실', start: '10:00', end: '11:00', host: c.agent, writer: c.sup,
+    kind: '정기', date: today(), place: '현장사무실', start: '10:00', end: '11:00', host: c.agent, writer: c.sub,
     agenda: '', dec: '', acts: [], att: (last?.att || []).map(a => ({ org: a.org, name: a.name, job: a.job, sign: null })), p1: null, p2: null
   }),
   out: (r, c) => {
@@ -403,9 +403,9 @@ T.report = {
     { k: 'action', l: '조치 내용', t: 'textarea', wide: 1 },
     { k: 'actDate', l: '조치일', t: 'date' }, { k: 'actor', l: '조치자' },
     { k: 'after', l: '조치 후 사진', t: 'photo', wide: 1 },
-    { k: 'nChk', l: '확인자(안전관리자)' }, { k: 'sChk', l: '확인 서명', t: 'sign' }
+    { k: 'nChk', l: '확인자(안전보건관리책임자)' }, { k: 'sChk', l: '확인 서명', t: 'sign' }
   ],
-  blank: c => ({ date: today(), reporter: '', place: '', cat: '불안전한 상태', level: '중', content: '', before: null, status: '접수', action: '', actDate: '', actor: '', after: null, nChk: c.sup, sChk: null }),
+  blank: c => ({ date: today(), reporter: '', place: '', cat: '불안전한 상태', level: '중', content: '', before: null, status: '접수', action: '', actDate: '', actor: '', after: null, nChk: c.agent, sChk: null }),
   out: (r, c) => {
     const d = r.data, g = new Gen('안전신고 조치 보고서');
     g.title('안전신고 조치 보고서');
@@ -418,7 +418,7 @@ T.report = {
     g.full('처리 상태', box(['접수', '조치중', '조치완료'], d.status));
     g.text('조치 내용', d.action, 3);
     g.pair('조 치 일', dots(d.actDate), '조 치 자', d.actor);
-    g.sign('확인자(안전관리자)', d.nChk, d.sChk);
+    g.sign('확인자(안전보건관리책임자)', d.nChk, d.sChk);
     return [g.done()];
   }
 };
@@ -553,7 +553,7 @@ async function importData(j, yes) {
       const r = await mapRefs(d, async ref => { if (!ref.d) return ref.g ? ref : null; const b = await (await fetch(ref.d)).blob(); return await storeBlob(b); });
       recs.set(r.id, r); await saveRec(r.id);
     }
-    if (j.cfg && (yes || await ask('현장 설정(공사명·담당자 등)도 가져올까요?', '가져오기'))) await saveCfg({ ...j.cfg });
+    if (j.cfg && (yes || await ask('현장 설정(공사명·담당자 등)도 가져올까요?', '가져오기'))) await saveCfg(normCfg({ ...j.cfg }));
     status(); route(); toast(`${todo.length}건을 가져왔어요`); return todo.length;
 }
 
@@ -644,6 +644,16 @@ class Gen {
 /* ───────── 저장소 (공유 DB / 이 기기) ───────── */
 const recs = new Map();
 let cfg = { ...DEF_CFG };
+/* 역할: 안전관리자 미선임 현장 → 안전보건관리책임자(현장대리인) · 관리감독자 2명 */
+function normCfg(c) {
+  if (!c.cfgV) { if (!c.sub) c.sub = c.sup && c.sup !== '유재광' ? c.sup : '김효성'; c.sup = '유재광'; c.cfgV = 2; }
+  if (c.cfgV < 3) { c.agentT = c.agentT ?? '선임'; c.supT = c.supT ?? '선임'; c.subT = c.subT ?? '부장'; c.cfgV = 3; }
+  return c;
+}
+const riskTeam = c => `안전보건관리책임자 : ${c.agent} ${c.agentT || ''}      관리감독자 : ${c.sup} ${c.supT || ''}(공사팀장), ${c.sub} ${c.subT || ''}(토공 소장)      근로자 대표(신호수) : ${c.rep || ''}`.replace(/ +\(/g, '(').replace(/ {2,}(?=,)/g, '');
+const SPEC_RENAME = { edu: { H32: '안전보건관리책임자(확인)' }, plan: { D70: '검 토 (관리감독자)', G70: '승 인 (안전보건관리책임자)' }, plan_ack: { D32: '관리감독자', G32: '안전보건관리책임자' } };
+function renameSpecs() { for (const [k, m] of Object.entries(SPEC_RENAME)) for (const [a, v] of Object.entries(m)) if (SPECS[k]?.cells[a]) SPECS[k].cells[a].v = v; }
+
 const S = { db: null, assets: null, mode: 'wait', ready: false, cfgReady: false };
 const LKEY = 'osan-safety-docs-v1', LCFG = 'osan-safety-cfg-v1';
 const lget = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
@@ -679,7 +689,7 @@ async function gasSync(full) {
     const keep = cur && Date.now() - lastEdit < 6000 ? cur.id : null;
     for (const d of j.docs) { if (d.id === keep || pending.has(d.id) || inflight[d.id]) continue; const old = recs.get(d.id); if (!old || (old.updatedAt || 0) <= (d.updatedAt || 0) || full) recs.set(d.id, d); }
     for (const id of j.deleted) if (id !== keep) recs.delete(id);
-    if (j.cfg && Object.keys(j.cfg).length) { cfg = { ...DEF_CFG, ...j.cfg }; applyCfg(); }
+    if (j.cfg && Object.keys(j.cfg).length) { cfg = normCfg({ ...DEF_CFG, ...j.cfg }); applyCfg(); }
     localStorage.setItem(LSINCE, j.now); lset(LKEY, [...recs.values()]); lset(LCFG, cfg);
     S.online = true; status(); refresh();
   } catch (e) {
@@ -703,7 +713,7 @@ async function initStore() {
   if (API) {
     S.mode = 'gas';
     for (const r of lget(LKEY) || []) recs.set(r.id, r);
-    cfg = { ...DEF_CFG, ...(lget(LCFG) || {}) };
+    cfg = normCfg({ ...DEF_CFG, ...(lget(LCFG) || {}) });
     S.pin = localStorage.getItem(LPIN);
     if (!S.pin) {
       for (let msg; ;) {
@@ -731,12 +741,12 @@ async function initStore() {
       for (const id of [...recs.keys()]) if (!seen.has(id) && id !== keep && !pending.has(id)) recs.delete(id);
       S.ready = true; status(); refresh();
     }, e => { status('불러오기 오류', 1); toast('문서를 불러오지 못했어요: ' + (e?.message || e?.code || '')); });
-    db.doc('config/site').onSnapshot(s => { if (s.exists) cfg = { ...DEF_CFG, ...clone(s.data()) }; S.cfgReady = true; if (location.hash === '#settings') route(); applyCfg(); }, () => {});
+    db.doc('config/site').onSnapshot(s => { if (s.exists) cfg = normCfg({ ...DEF_CFG, ...clone(s.data()) }); S.cfgReady = true; if (location.hash === '#settings') route(); applyCfg(); }, () => {});
   } else {
     clearTimeout(t);
     S.mode = 'local';
     for (const r of lget(LKEY) || []) recs.set(r.id, r);
-    cfg = { ...DEF_CFG, ...(lget(LCFG) || {}) };
+    cfg = normCfg({ ...DEF_CFG, ...(lget(LCFG) || {}) });
     S.ready = true; S.cfgReady = true; status(); applyCfg(); refresh();
   }
   use('assets').then(a => { S.assets = a; });
@@ -932,7 +942,7 @@ function viewList(k) {
   ${list.length ? `<div class="list">${list.map(itemHTML).join('')}</div>` : `<div class="empty">${q ? '검색 결과가 없어요' : '아직 없어요. 새로 작성을 눌러 시작하세요.'}</div>`}`;
 }
 function viewSettings() {
-  const f = [['siteFull', '공사명'], ['site', '현장 약칭 (카톡 보고 제목)'], ['company', '시공사'], ['addr', '현장 주소'], ['agent', '현장대리인'], ['sup', '관리감독자(토공 소장)'],
+  const f = [['siteFull', '공사명'], ['site', '현장 약칭 (카톡 보고 제목)'], ['company', '시공사'], ['addr', '현장 주소'], ['agent', '현장대리인 · 안전보건관리책임자'], ['agentT', '└ 직급'], ['sup', '관리감독자 ① (공사팀장)'], ['supT', '└ 직급'], ['sub', '관리감독자 ② · 서류 작성자 (토공협력업체 소장)'], ['subT', '└ 직급'], ['rep', '근로자 대표 (신호수)'],
     ['tbmPlace', 'TBM 장소 기본값'], ['tbmTime', 'TBM 시간 기본값'], ['tbmLeader', 'TBM 진행자 기본값']];
   return `<h2>현장 설정</h2><p class="muted" style="margin-top:-8px">한 번 넣어 두면 새 서류에 자동으로 채워져요.</p>
   <div class="form" id="cfgf">${f.map(([k, l]) => `<label class="fld"><span>${esc(l)}</span><input data-c="${k}" value="${esc(cfg[k])}"></label>`).join('')}
@@ -1270,7 +1280,7 @@ async function runAI(kind, btn) {
     if (kind !== 'risk') { try { if ((await sample.limits?.())?.images) images = await photoBlobs([d.p1, d.p2]); } catch { } }
     if (kind === 'works') {
       if (!images.length) throw new Error('먼저 TBM 사진을 넣어 주세요');
-      const res = await sample(`너는 토양오염 정화공사 현장의 안전관리자다. 첨부한 오늘 작업사진을 보고 TBM 일지의 금일 작업내용과 투입장비를 쓴다.
+      const res = await sample(`너는 토양오염 정화공사 현장의 안전관리 담당자다. 첨부한 오늘 작업사진을 보고 TBM 일지의 금일 작업내용과 투입장비를 쓴다.
 작업내용은 현장 용어로 한 줄씩 짧게 (예: 오염토 굴착 및 집토, 오염토 상차 및 반출, 가설도로 조성, 표토제거, 다짐, 배수로 정비, 살수). 어제와 같은 작업이면 어제 문구를 그대로 쓴다.
 투입장비는 사진에 보이는 장비 종류. 어제 대수보다 적게 보이면 어제 대수를 유지하고, 새 장비 종류가 보이면 추가한다.
 어제 작업내용:\n${d.works || '(없음)'}\n어제 투입장비:\n${d.equip || '(없음)'}
@@ -1279,7 +1289,7 @@ JSON만 답한다: {"works":["..."],"equip":["굴삭기 2대"],"guess":"사진�
       if (j.works?.length) d.works = j.works.join('\n'); if (j.equip?.length) d.equip = j.equip.join('\n');
       touch(); rerenderForm(); toast(j.guess ? '확인해 주세요: ' + j.guess : '작업내용과 장비를 채웠어요');
     } else if (kind === 'tbm') {
-      const res = await sample(`너는 토양오염(중금속) 정화공사 현장의 안전관리자다. TBM 일지의 주요 위험요인과 안전대책을 쓴다.
+      const res = await sample(`너는 토양오염(중금속) 정화공사 현장의 안전관리 담당자다. TBM 일지의 주요 위험요인과 안전대책을 쓴다.
 ${RULES}
 참고표(문구는 그날 상황에 맞게 고쳐 쓴다):\n${refTable()}
 날짜: ${d.date}\n날씨: ${d.weather}\n금일 작업:\n${d.works}\n투입인원:\n${d.people}\n투입장비:\n${d.equip}
@@ -1447,7 +1457,7 @@ if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') wind
 
 /* ───────── 시작 ───────── */
 fetch('specs.json').then(r => r.json()).then(j => {
-  SPECS = j; buildLib(); route(); initStore();
+  SPECS = j; renameSpecs(); buildLib(); route(); initStore();
   use('sample').then(s => { S.ai = !!s; if (cur && $('#f')) rerenderForm(); });
 }).catch(() => { $('#main').innerHTML = '<div class="empty">양식 파일을 불러오지 못했어요. 새로고침해 주세요.</div>'; });
 renderNav();

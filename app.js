@@ -867,6 +867,7 @@ async function cleanSign(src, photo) {
   const k = Math.min(1, 1200 / Math.max(img.width, img.height));
   const W = Math.round(img.width * k), H = Math.round(img.height * k);
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  if (photo) { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); }
   g.drawImage(img, 0, 0, W, H); const im = g.getImageData(0, 0, W, H), a = im.data;
   let thr = 0;
   if (photo) { let s = 0; for (let i = 0; i < a.length; i += 4) s += a[i] * .3 + a[i + 1] * .59 + a[i + 2] * .11; thr = (s / (a.length / 4)) * 0.72; }

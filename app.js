@@ -1268,17 +1268,97 @@ async function dataURLs(outs) {
   }
   return ref => m.get(refURL(ref)) || '';
 }
+/* ───────── A4 쪽 맞춤 ─────────
+   1) 글이 칸에 다 들어가도록 줄 높이를 늘림
+   2) 한 쪽에 들어가면: 가로 폭에 맞춰 확대/축소 후 남는 세로 공간을 줄 높이에 나눠 한 쪽을 꽉 채움
+      (조금 넘치면 살짝 줄여서 한 쪽에 넣음)
+   3) 여러 쪽이면: 제목(■, 1. 2. …) 단위로 통째로 다음 쪽으로 넘기고, 각 쪽도 꽉 차게 늘림 */
+const A4 = { w: 595.3, h: 841.9 };
+const XPX = w => w * 7.5 + 5; /* 한글 엑셀(기본 글꼴 맑은 고딕)에서 실제 열 너비(px) */
+const PRINT_TITLES = { risk: '8:8' }; /* 여러 쪽일 때 쪽마다 반복할 표 머리글 */
+function textNeed(txt, wpx, sz) {
+  const f = sz * 4 / 3; let n = 0;
+  for (const ln of String(txt).split('\n')) { let w = 0; for (const ch of ln) w += ch.charCodeAt(0) > 0x10ff ? f : f * 0.56; n += Math.max(1, Math.ceil(w / Math.max(20, wpx - 8))); }
+  return n * sz * 1.32 + 5;
+}
+function pageLayout(o) {
+  const sp = clone(o.spec), rows = sp.rows, cpx = sp.cols.map(XPX), R = sp.maxR;
+  const cov = new Set(), top = {};
+  for (const m of sp.merges) { const q = pR(m); top[colL(q.c1) + q.r1] = q; for (let r = q.r1; r <= q.r2; r++) for (let c = q.c1; c <= q.c2; c++) if (r !== q.r1 || c !== q.c1) cov.add(colL(c) + r); }
+  const picAt = new Set(o.imgs.map(i => i.rg.split(':')[0]));
+  const val = a => a in o.set ? o.set[a] : sp.cells[a]?.v;
+  /* 1) 글 높이 */
+  for (const [a, c] of Object.entries(sp.cells)) {
+    if (cov.has(a) || picAt.has(a)) continue;
+    const v = val(a); if (v == null || v === '') continue;
+    const st = sp.styles[c.s] || {}; if (!st.w) continue;
+    const q = top[a] || { ...pA(a), c1: pA(a).c, c2: pA(a).c, r1: pA(a).r, r2: pA(a).r };
+    let wpx = 0; for (let k = q.c1; k <= q.c2; k++) wpx += cpx[k - 1];
+    let h = 0; for (let r = q.r1; r <= q.r2; r++) h += rows[r - 1];
+    const need = textNeed(v, wpx, st.sz || 10); if (need > h + 1) rows[q.r2 - 1] += need - h;
+  }
+  /* 2) 쪽 크기 */
+  const land = sp.print?.orient === 'landscape', mg = sp.print?.margins || [0.4, 0.4, 0.5, 0.5];
+  const pw = (land ? A4.h : A4.w) - (mg[0] + mg[1]) * 72, ph = (land ? A4.w : A4.h) - (mg[2] + mg[3]) * 72 - 4;
+  const W = cpx.reduce((a, b) => a + b, 0) * 0.75, H = () => rows.reduce((a, b) => a + b, 0);
+  const wsc = Math.min(1.5, pw / W);
+  const fill = (r1, r2, room, cap) => { /* r1..r2 줄을 room(pt)만큼 늘림 */
+    let base = 0; for (let r = r1; r <= r2; r++) if (rows[r - 1] >= 12) base += rows[r - 1];
+    if (base <= 0 || room <= 0) return; const k = Math.min(cap, 1 + room / base);
+    for (let r = r1; r <= r2; r++) if (rows[r - 1] >= 12) rows[r - 1] = Math.round(rows[r - 1] * k * 4) / 4;
+  };
+  /* 사진·도면 칸(줄)은 쪽에 맞추려고 조금 줄일 수 있음 */
+  const flex = new Set();
+  const flexRg = rg => { const q = pR(rg); for (let r = q.r1; r <= q.r2; r++) flex.add(r); };
+  o.imgs.forEach(i => flexRg(i.rg));
+  for (const [a, c] of Object.entries(sp.cells)) if (/사진 부착|사진 넣기|도면 캡처/.test(String(c.v ?? '')) && top[a] && top[a].r2 - top[a].r1 >= 3) flexRg(`${a}:${colL(top[a].c2)}${top[a].r2}`);
+  let scale, breaks = [];
+  if (H() * wsc <= ph * 1.4 && ph / H() >= 0.7) {
+    scale = Math.floor(Math.min(wsc, ph / H()) * 100) / 100;
+    fill(1, R, ph / scale - H() - 2, 1.6);
+  } else {
+    scale = Math.floor(Math.min(1, wsc) * 100) / 100;
+    const cap = ph / scale - 2;
+    const head = r => { const a = 'A' + r; if (cov.has(a)) return false; const v = val(a); return typeof v === 'string' && /^\s*(■|\d+\.\s)/.test(v); };
+    const blank = r => rows[r - 1] <= 10;
+    const starts = [1]; for (let r = 2; r <= R; r++) if (head(r) || (blank(r - 1) && !blank(r))) starts.push(r);
+    const blocks = starts.map((r, i) => [r, (starts[i + 1] || R + 1) - 1]);
+    const bh = ([a, b]) => { let h = 0; for (let r = a; r <= b; r++) h += rows[r - 1]; return h; };
+    let used = 0, pageStart = 1; const pages = [];
+    const newPage = r => { pages.push([pageStart, r - 1]); breaks.push(r - 1); pageStart = r; used = 0; };
+    for (const bl of blocks) {
+      let h = bh(bl);
+      if (used && used + h > cap) {
+        /* 넘치는 양이 사진 칸 높이의 40% 이내면 사진 칸을 줄여서 이 쪽에 넣음 */
+        let fh = 0; for (let r = bl[0]; r <= bl[1]; r++) if (flex.has(r)) fh += rows[r - 1];
+        const over = used + h - cap;
+        if (fh && over <= fh * 0.4) { const k = 1 - over / fh; for (let r = bl[0]; r <= bl[1]; r++) if (flex.has(r)) rows[r - 1] *= k; h = bh(bl); }
+        else newPage(bl[0]);
+      }
+      if (h > cap) { for (let r = bl[0]; r <= bl[1]; r++) { if (used && used + rows[r - 1] > cap) newPage(r); used += rows[r - 1]; } }
+      else used += h;
+    }
+    pages.push([pageStart, R]);
+    for (const [a, b] of pages) { /* 쪽마다 꽉 채우기 (마지막 쪽은 너무 늘리지 않음) */
+      const last = b === R, room = cap - bh([a, b]); fill(a, b, room, last ? 1.25 : 1.6);
+    }
+  }
+  return { o: { ...o, spec: sp }, scale, breaks };
+}
 const imgSize = u => new Promise(ok => { const i = new Image(); i.onload = () => ok([i.naturalWidth, i.naturalHeight]); i.onerror = () => ok([4, 3]); i.src = u; });
 async function toXLSX(outs) {
   await lib('exceljs');
   const urlOf = await dataURLs(outs);
   const wb = new ExcelJS.Workbook(); wb.creator = cfg.site + ' 안전서류'; const used = new Set();
-  for (const o of outs) {
+  for (const o0 of outs) {
+    const L = pageLayout(o0), o = L.o;
     const s = o.spec; let nm = String(s.sheet).replace(/[\[\]:*?\/\\]/g, '').slice(0, 31) || 'Sheet'; let i = 2; while (used.has(nm)) nm = nm.slice(0, 28) + '_' + i++; used.add(nm);
     const mg = s.print.margins || [0.4, 0.4, 0.5, 0.5];
-    const ws = wb.addWorksheet(nm, { views: [{ showGridLines: false }], pageSetup: { paperSize: 9, orientation: s.print.orient === 'landscape' ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: s.maxR > 60 ? 0 : 1, margins: { left: mg[0], right: mg[1], top: mg[2], bottom: mg[3], header: 0.2, footer: 0.2 } } });
+    const ws = wb.addWorksheet(nm, { views: [{ showGridLines: false }], pageSetup: { paperSize: 9, orientation: s.print.orient === 'landscape' ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: L.breaks.length ? 0 : 1, horizontalCentered: true, margins: { left: mg[0], right: mg[1], top: mg[2], bottom: mg[3], header: 0.2, footer: 0.2 } } });
     ws.columns = s.cols.map(w => ({ width: w }));
     s.rows.forEach((h, r) => { ws.getRow(r + 1).height = h; });
+    for (const r of L.breaks) ws.getRow(r).addPageBreak();
+    if (L.breaks.length && PRINT_TITLES[s.key]) ws.pageSetup.printTitlesRow = PRINT_TITLES[s.key];
     for (const [a, c] of Object.entries(s.cells)) {
       const st = s.styles[c.s] || {}, cell = ws.getCell(a);
       cell.font = { name: st.fn || '맑은 고딕', size: st.sz || 10, bold: !!st.b, ...(st.fc ? { color: { argb: st.fc } } : {}) };
@@ -1291,18 +1371,17 @@ async function toXLSX(outs) {
     const isTop = a => !s.merges.some(m => { const q = pR(m), p = pA(a); return p.r >= q.r1 && p.r <= q.r2 && p.c >= q.c1 && p.c <= q.c2 && (p.r !== q.r1 || p.c !== q.c1); });
     for (const [a, c] of Object.entries(s.cells)) if (c.v !== undefined && !(a in o.set) && isTop(a)) ws.getCell(a).value = c.v;
     for (const [a, v] of Object.entries(o.set)) if (isTop(a)) ws.getCell(a).value = (v === '' || v == null) ? null : v;
-    const cpx = s.cols.map(w => w * 7 + 5), rpx = s.rows.map(h => h * 4 / 3);
+    const cpx = s.cols.map(XPX), rpx = s.rows.map(h => h * 4 / 3);
     for (const im of o.imgs) {
       const u = urlOf(im.ref); if (!u) continue;
       const q = pR(im.rg), [nw, nh] = await imgSize(u);
       let bw = 0, bh = 0; for (let c = q.c1; c <= q.c2; c++) bw += cpx[c - 1]; for (let r = q.r1; r <= q.r2; r++) bh += rpx[r - 1];
-      const padp = 4, k = Math.min((bw - padp * 2) / nw, (bh - padp * 2) / nh), iw = nw * k, ih = nh * k;
-      let ox = (bw - iw) / 2, oy = (bh - ih) / 2, c = q.c1, r = q.r1;
-      while (c < q.c2 && ox > cpx[c - 1]) { ox -= cpx[c - 1]; c++; }
-      while (r < q.r2 && oy > rpx[r - 1]) { oy -= rpx[r - 1]; r++; }
+      const padp = 6, k = Math.min((bw - padp * 2) / nw, (bh - padp * 2) / nh), iw = nw * k, ih = nh * k;
+      /* 칸 안의 위치를 '몇 번째 칸 + 칸의 몇 %'로 지정 → 엑셀 화면 배율·DPI가 달라도 칸 밖으로 안 나감 */
+      const at = (px, sizes, i0) => { let i = i0; while (i < sizes.length && px > sizes[i - 1]) { px -= sizes[i - 1]; i++; } return i - 1 + Math.min(0.999, px / sizes[i - 1]); };
+      const ox = (bw - iw) / 2, oy = (bh - ih) / 2;
       const id = wb.addImage({ base64: u, extension: u.startsWith('data:image/png') ? 'png' : 'jpeg' });
-      const EMU = 9525;
-      ws.addImage(id, { tl: { nativeCol: c - 1, nativeColOff: Math.round(ox * EMU), nativeRow: r - 1, nativeRowOff: Math.round(oy * EMU) }, ext: { width: iw, height: ih }, editAs: 'oneCell' });
+      ws.addImage(id, { tl: { col: at(ox, cpx, q.c1), row: at(oy, rpx, q.r1) }, br: { col: at(ox + iw, cpx, q.c1), row: at(oy + ih, rpx, q.r1) }, editAs: 'twoCell' });
     }
   }
   return await wb.xlsx.writeBuffer();
@@ -1313,7 +1392,8 @@ async function toPDF(outs) {
   const { jsPDF } = window.jspdf; let pdf = null;
   const host = document.createElement('div'); host.className = 'off'; document.body.append(host);
   try {
-    for (const o of outs) {
+    for (const o0 of outs) {
+      const L = pageLayout(o0), o = L.o;
       host.innerHTML = sheetHTML(o, urlOf);
       await Promise.all($$('img', host).map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
       if (document.fonts?.ready) await document.fonts.ready;
@@ -1329,17 +1409,18 @@ async function toPDF(outs) {
       const base = el.getBoundingClientRect().top, tops = $$('tr', el).map(tr => (tr.getBoundingClientRect().top - base) * SC);
       const pxmm = cv.width / iw, maxH = ihMax * pxmm;
       const addPage = () => { if (pdf) pdf.addPage('a4', land ? 'l' : 'p'); else pdf = new jsPDF({ orientation: land ? 'l' : 'p', unit: 'mm', format: 'a4' }); };
-      if (cv.height <= maxH * 1.45) {
+      if (!L.breaks.length) {
         addPage(); const k = Math.min(1, maxH / cv.height), w = iw * k, h = cv.height / pxmm * k;
         pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', mg + (iw - w) / 2, mg, w, h);
       } else {
         let st = 0;
         while (st < cv.height - 2) {
-          let en = Math.min(cv.height, st + maxH);
-          if (en < cv.height) { const c2 = tops.filter(t => t > st + 10 && t <= en); if (c2.length) en = c2.at(-1); }
+          const nb = L.breaks.map(r => tops[r]).find(t => t > st + 10);
+          let en = nb ?? cv.height;
+          if (en - st > maxH * 1.05) { en = Math.min(cv.height, st + maxH); const c2 = tops.filter(t => t > st + 10 && t <= en); if (c2.length) en = c2.at(-1); }
           const part = document.createElement('canvas'); part.width = cv.width; part.height = Math.ceil(en - st);
           const g = part.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, part.width, part.height); g.drawImage(cv, 0, st, cv.width, en - st, 0, 0, cv.width, en - st);
-          addPage(); pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', mg, mg, iw, (en - st) / pxmm);
+          addPage(); { const k = Math.min(1, maxH / (en - st)); pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', mg + iw * (1 - k) / 2, mg, iw * k, (en - st) / pxmm * k); }
           st = en;
         }
       }

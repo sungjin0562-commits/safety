@@ -27,6 +27,7 @@ const tv = (k, a) => (SPECS?.[k]?.cells?.[a]?.v ?? '').toString();
 const DEF_CFG = {
   siteFull: '오산청학지구 토양오염 정화공사', site: '오산청학지구', company: '동명엔터프라이즈', addr: '오산시 청학동 188',
   agent: '최성진', sup: '유재광', sub: '김효성', rep: '유종호', agentT: '선임', supT: '선임', subT: '부장', cfgV: 3, tbmPlace: '현장사무실 앞', tbmTime: '07:00 ~ 07:10', tbmLeader: '관리감독자(토공 소장)',
+  attOrder: '최성진\n유재광\n김효성\n강이구\n박수근\n유종호\n이상곤\n정규천',
   people: '현장대리인 1명\n공사팀장 1명\n토공소장 1명\n신호수 2명', equip: '굴삭기 2대\n덤프 25톤 50대\n살수차 1대'
 };
 
@@ -63,6 +64,15 @@ const libLabel = x => `[${x.w}] ${x.h}`;
 
 /* 참석자 순서: 현장 설정의 '참석자 순서'에 적힌 이름 순서대로, 목록에 없는 사람은 뒤에 원래 순서대로 */
 const attOrder = () => lines(cfg.attOrder).map(x => x.replace(/\s+/g, ''));
+/* 서류를 열 때 참석자 표(att·ack)를 순서대로 정리 (바뀐 경우만 저장) */
+function orderAtt(r) {
+  let changed = false;
+  for (const k of ['att', 'ack']) {
+    const a = r.data?.[k]; if (!Array.isArray(a)) continue;
+    const b = sortAtt(a); if (b.some((x, i) => x !== a[i])) { r.data[k] = b; changed = true; }
+  }
+  if (changed) touchR(r);
+}
 function sortAtt(arr) {
   const o = attOrder(); if (!o.length || !Array.isArray(arr)) return arr;
   const rank = x => { const i = o.indexOf((x.name || '').replace(/\s+/g, '')); return i < 0 ? (x.name ? o.length : o.length + 1) : i; };
@@ -1473,7 +1483,7 @@ function route() {
   if (h.startsWith('doc-')) {
     const r = recs.get(h.slice(4));
     if (!r) { m.innerHTML = S.ready ? '<div class="empty">서류를 찾을 수 없어요. 삭제되었을 수 있어요.</div>' : '<p class="muted">불러오는 중…</p>'; cur = null; renderNav(); return; }
-    if (cur?.id !== r.id) pvOpen = false;
+    if (cur?.id !== r.id) { pvOpen = false; orderAtt(r); }
     cur = r; m.innerHTML = viewEdit(); if (pvOpen) renderPreview();
   } else {
     if (cur) { flush(); cur = null; }

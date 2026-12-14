@@ -61,6 +61,14 @@ function buildLib() {
 }
 const libLabel = x => `[${x.w}] ${x.h}`;
 
+/* 참석자 순서: 현장 설정의 '참석자 순서'에 적힌 이름 순서대로, 목록에 없는 사람은 뒤에 원래 순서대로 */
+const attOrder = () => lines(cfg.attOrder).map(x => x.replace(/\s+/g, ''));
+function sortAtt(arr) {
+  const o = attOrder(); if (!o.length || !Array.isArray(arr)) return arr;
+  const rank = x => { const i = o.indexOf((x.name || '').replace(/\s+/g, '')); return i < 0 ? (x.name ? o.length : o.length + 1) : i; };
+  return arr.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(a => a[0]);
+}
+
 /* ───────── 서류 종류 ───────── */
 const T = {};
 const ORDER = ['tbm', 'risk', 'permit', 'plan', 'edu', 'meeting', 'report', 'photo'];
@@ -87,13 +95,19 @@ T.tbm = {
     { t: 'h', l: '참석자 서명' },
     { k: 'att', t: 'table', max: 16, add: '참석자 추가', roster: 'worker', cols: [{ k: 'job', l: '직종' }, { k: 'name', l: '성명' }, { k: 'sign', l: '서명', t: 'sign' }] },
     { t: 'h', l: 'TBM 사진' },
-    { k: 'p1', l: 'TBM 사진 1', t: 'photo' }, { k: 'p2', l: 'TBM 사진 2', t: 'photo' }
+    { k: 'p1', l: 'TBM 사진 1', t: 'photo' }, { k: 'p2', l: 'TBM 사진 2', t: 'photo' },
+    { t: 'h', l: '결재 (작성 · 검토 · 확인 · 승인)' },
+    { k: 'nW', l: '작성 성명' }, { k: 'sW', l: '작성 서명', t: 'sign' },
+    { k: 'nR', l: '검토 성명' }, { k: 'sR', l: '검토 서명', t: 'sign' },
+    { k: 'nC', l: '확인 성명' }, { k: 'sC', l: '확인 서명', t: 'sign' },
+    { k: 'nA', l: '승인 성명' }, { k: 'sA', l: '승인 서명', t: 'sign' }
   ],
   blank: (c, last) => ({
     date: today(), time: last?.time || c.tbmTime, weather: '맑음', place: last?.place || c.tbmPlace, leader: last?.leader || c.tbmLeader,
     works: last?.works || '', people: last?.people || c.people, equip: last?.equip || c.equip,
     risks: [], checks: TBM_CHECKS(), opinion: '없음',
-    att: (last?.att || []).map(a => ({ job: a.job, name: a.name, sign: null })), p1: null, p2: null
+    att: sortAtt((last?.att || []).map(a => ({ job: a.job, name: a.name, sign: null }))), p1: null, p2: null,
+    nW: last?.nW ?? c.sub, sW: null, nR: last?.nR ?? c.sup, sR: null, nC: last?.nC ?? '', sC: null, nA: last?.nA ?? c.agent, sA: null
   }),
   out: (r, c) => {
     const d = r.data, b = new Bld('tbm'), p = P(d.date);
@@ -111,6 +125,7 @@ T.tbm = {
       b.img((L ? 'E' : 'J') + row, a.sign);
     }
     b.img('A42:E49', d.p1); b.img('F42:J49', d.p2);
+    b.img('G2', d.sW); b.img('H2', d.sR); b.img('I2', d.sC); b.img('J2', d.sA);
     return [b.done()];
   }
 };
@@ -139,7 +154,7 @@ T.risk = {
   blank: (c, last) => ({
     kind: last ? '수시' : '최초', date: today(), note: '', team: last?.team?.includes('안전보건관리책임자') ? last.team : riskTeam(c),
     rows: clone(last?.rows) || LIB.slice(0, 21).map(x => ({ w: x.w, h: x.h, cur: x.cur, l: x.l, s: x.s, m: x.m, l2: x.l2, who: x.who })),
-    shDate: today(), shTime: '', shText: '', att: (last?.att || []).map(a => ({ job: a.job, name: a.name, sign: null }))
+    shDate: today(), shTime: '', shText: '', att: sortAtt((last?.att || []).map(a => ({ job: a.job, name: a.name, sign: null })))
   }),
   out: (r, c) => {
     const d = r.data, rows = d.rows || [], n = Math.max(0, rows.length - 21);
@@ -210,6 +225,7 @@ T.permit = {
     b.v('C25', d.extra || '');
     b.v('G29', d.nApp); b.v('G30', d.nChk); b.v('G31', d.nPer);
     b.img('J29', d.sApp); b.img('J30', d.sChk); b.img('J31', d.sPer);
+    b.img('H2', d.sApp); b.img('I2', d.sChk); b.img('J2', d.sPer);
     b.v('C34', d.doneTime || ''); b.v('C35', box(['장비·자재 정리', '개구부·단부 조치', '전원 차단'], d.clean || [], '   '));
     b.v('C36', d.nDone || ''); b.img('H36:J36', d.sDone);
     return [b.done()];
@@ -364,11 +380,16 @@ T.meeting = {
     { t: 'h', l: '4. 참석자' },
     { k: 'att', t: 'table', max: 16, add: '참석자 추가', roster: 'worker', cols: [{ k: 'org', l: '소속' }, { k: 'name', l: '성명' }, { k: 'job', l: '직종' }, { k: 'sign', l: '서명', t: 'sign' }] },
     { t: 'h', l: '회의 사진' },
-    { k: 'p1', l: '회의 사진 1', t: 'photo' }, { k: 'p2', l: '회의 사진 2', t: 'photo' }
+    { k: 'p1', l: '회의 사진 1', t: 'photo' }, { k: 'p2', l: '회의 사진 2', t: 'photo' },
+    { t: 'h', l: '결재 (작성 · 검토 · 승인)' },
+    { k: 'nW', l: '작성 성명' }, { k: 'sW', l: '작성 서명', t: 'sign' },
+    { k: 'nR', l: '검토 성명' }, { k: 'sR', l: '검토 서명', t: 'sign' },
+    { k: 'nA', l: '승인 성명' }, { k: 'sA', l: '승인 서명', t: 'sign' }
   ],
   blank: (c, last) => ({
     kind: '정기', date: today(), place: '현장사무실', start: '10:00', end: '11:00', host: c.agent, writer: c.sub,
-    agenda: '', dec: '', acts: [], att: (last?.att || []).map(a => ({ org: a.org, name: a.name, job: a.job, sign: null })), p1: null, p2: null
+    agenda: '', dec: '', acts: [], att: sortAtt((last?.att || []).map(a => ({ org: a.org, name: a.name, job: a.job, sign: null }))), p1: null, p2: null,
+    nW: c.sub, sW: null, nR: c.sup, sR: null, nA: c.agent, sA: null
   }),
   out: (r, c) => {
     const d = r.data, b = new Bld('meeting');
@@ -381,6 +402,7 @@ T.meeting = {
       b.v(cs[0] + R, a.org || ''); b.v(cs[1] + R, a.name || ''); b.v(cs[2] + R, a.job || ''); b.img(cs[3] + R, a.sign);
     }
     b.img('A43:E50', d.p1); b.img('F43:J50', d.p2);
+    b.img('H2', d.sW); b.img('I2', d.sR); b.img('J2', d.sA);
     return [b.done()];
   }
 };
@@ -491,7 +513,8 @@ function rosterRow(f, d, kind) {
 }
 function pickRoster(kind, multi, already = new Set()) {
   return new Promise(ok => {
-    const list = docsOf(kind).filter(r => r.data.active !== '종료' && r.data.active !== '반출').sort((a, b) => T[kind].title(a).localeCompare(T[kind].title(b), 'ko'));
+    const o = kind === 'worker' ? attOrder() : [], rk = r => { const i = o.indexOf((r.data.name || '').replace(/\s+/g, '')); return i < 0 ? o.length : i; };
+    const list = docsOf(kind).filter(r => r.data.active !== '종료' && r.data.active !== '반출').sort((a, b) => rk(a) - rk(b) || T[kind].title(a).localeCompare(T[kind].title(b), 'ko'));
     if (!list.length) { toast(`${T[kind].name}가 비어 있어요. 메뉴의 ${T[kind].name}에서 먼저 등록해 주세요.`); return ok([]); }
     const ov = modal(`<h4>${esc(T[kind].name)}에서 ${multi ? '고르기 (여러 명)' : '고르기'}</h4><input id="rq" placeholder="이름·직종·업체 검색">
       ${multi ? '<div class="row"><button class="btn sm" data-x="all">전체 선택</button><button class="btn sm" data-x="none">선택 해제</button></div>' : ''}
@@ -638,7 +661,7 @@ class Gen {
     if (refs[1]) this.imgs.push({ rg: `F${r}:J${r + n - 1}`, ref: refs[1] });
   }
   caps(a, b) { const r = this.row(20), r2 = this.row(30); this.put(1, r, 5, r, a[0], { h: 'left' }); this.put(6, r, 10, r, a[1], { h: 'left' }); this.put(1, r2, 5, r2, b[0], { h: 'left', v: 'top' }); this.put(6, r2, 10, r2, b[1], { h: 'left', v: 'top' }); this.row(8); }
-  sign(l, name, ref) { this.row(10); const r = this.row(36); this.put(1, r, 4, r, l, { b: 1, bg: 'FFD9E1F2' }); this.put(5, r, 7, r, name); this.put(8, r, 10, r, ref ? '' : '(서명)'); if (ref) this.imgs.push({ rg: `H${r}:J${r}`, ref }); }
+  sign(l, name, ref) { this.row(10); const r = this.row(36); this.put(1, r, 4, r, l, { b: 1, bg: 'FFD9E1F2' }); this.put(5, r, 7, r, name); this.put(8, r, 10, r, ref ? '' : '(서명)', { h: 'right' }); if (ref) this.imgs.push({ rg: `H${r}:J${r}`, ref }); }
   done() { return { spec: this.s, set: this.set, imgs: this.imgs }; }
 }
 
@@ -652,8 +675,24 @@ function normCfg(c) {
   return c;
 }
 const riskTeam = c => `안전보건관리책임자 : ${c.agent} ${c.agentT || ''}      관리감독자 : ${c.sup} ${c.supT || ''}(공사팀장), ${c.sub} ${c.subT || ''}(토공 소장)      근로자 대표(신호수) : ${c.rep || ''}`.replace(/ +\(/g, '(').replace(/ {2,}(?=,)/g, '');
+/* 양식 정렬 통일: 항목명 가운데 · 기본정보 값 왼쪽 · 표의 짧은 칸(번호·성명·결과) 가운데 · 긴 문장 칸 왼쪽 */
+const SPEC_ALIGN = {
+  plan: { center: ['C10'], left: ['F18', 'F19', 'F20', 'F21', 'F22', 'F23', 'B49', 'B50', 'B51', 'B52', 'B53', 'B54', 'B55', 'B56'] },
+  permit_dig: { left: ['C5', 'H5', 'C6', 'H6', 'C8', 'H8'] },
+  edu: { left: ['I12'] }
+};
+function alignSpecs() {
+  for (const [k, m] of Object.entries(SPEC_ALIGN)) {
+    const sp = SPECS[k]; if (!sp) continue;
+    for (const [h, cells] of Object.entries(m)) for (const a of cells) {
+      const c = sp.cells[a]; if (!c || c.s == null) continue;
+      const ns = { ...sp.styles[c.s], h }; let i = sp.styles.findIndex(x => JSON.stringify(x) === JSON.stringify(ns));
+      if (i < 0) { i = sp.styles.length; sp.styles.push(ns); } c.s = i;
+    }
+  }
+}
 const SPEC_RENAME = { edu: { H32: '안전보건관리책임자(확인)' }, plan: { D70: '검 토 (관리감독자)', G70: '승 인 (안전보건관리책임자)' }, plan_ack: { D32: '관리감독자', G32: '안전보건관리책임자' } };
-function renameSpecs() { for (const [k, m] of Object.entries(SPEC_RENAME)) for (const [a, v] of Object.entries(m)) if (SPECS[k]?.cells[a]) SPECS[k].cells[a].v = v; }
+function renameSpecs() { for (const [k, m] of Object.entries(SPEC_RENAME)) for (const [a, v] of Object.entries(m)) if (SPECS[k]?.cells[a]) SPECS[k].cells[a].v = v; alignSpecs(); }
 
 const S = { db: null, assets: null, mode: 'wait', ready: false, cfgReady: false };
 const LKEY = 'osan-safety-docs-v1', LCFG = 'osan-safety-cfg-v1';
@@ -1030,7 +1069,8 @@ function viewSettings() {
   return `<h2>현장 설정</h2><p class="muted" style="margin-top:-8px">한 번 넣어 두면 새 서류에 자동으로 채워져요.</p>
   <div class="form" id="cfgf">${f.map(([k, l]) => `<label class="fld"><span>${esc(l)}</span><input data-c="${k}" value="${esc(cfg[k])}"></label>`).join('')}
   <label class="fld"><span>TBM 투입인원 기본값 (한 줄에 하나)</span><textarea data-c="people" rows="4">${esc(cfg.people)}</textarea></label>
-  <label class="fld"><span>TBM 투입장비 기본값 (한 줄에 하나)</span><textarea data-c="equip" rows="4">${esc(cfg.equip)}</textarea></label></div>
+  <label class="fld"><span>TBM 투입장비 기본값 (한 줄에 하나)</span><textarea data-c="equip" rows="4">${esc(cfg.equip)}</textarea></label>
+  <label class="fld wide"><span>참석자 순서 (한 줄에 한 명 · 서류의 참석자 서명란이 이 순서로 채워져요)</span><textarea data-c="attOrder" rows="8">${esc(cfg.attOrder || '')}</textarea></label></div>
   <div class="row" style="margin-top:14px"><button class="btn pri" data-x="cfg">저장</button></div>
   ${signsHTML()}
   <h3 class="sec">저장 위치</h3><p>${S.mode === 'gas' ? '구글 드라이브에 저장돼요. 서류 내용은 "안전서류 데이터" 시트에, 사진·서명은 "안전서류 사진" 폴더에 쌓여요. 인터넷이 끊겨도 이 기기에 보관했다가 연결되면 올려요.</p><div class="row"><button class="btn" data-x="logout">이 기기에서 비밀번호 지우기</button></div><p>' : S.mode === 'db' ? '공유 저장소에 저장돼요. 같은 링크를 휴대폰과 PC에서 열면 같은 자료가 보여요.' : '지금은 이 기기의 브라우저에만 저장돼요. claude.ai에 로그인한 상태로 이 링크를 열면 공유 저장소를 써요.'}</p>
@@ -1504,6 +1544,7 @@ document.addEventListener('click', async e => {
     if (!sel.length) return;
     const empty = arr.filter(x => !Object.entries(x).some(([k, v]) => v && v !== '' && k !== 'doc'));
     for (const d of sel) { const row = rosterRow(f, d, kind); const e = empty.shift(); if (e) Object.assign(e, row); else if (arr.length < (f.max || 99)) arr.push(row); }
+    if (kind === 'worker') cur.data[f.k] = sortAtt(arr);
     touch(); rerenderForm(); toast(`${sel.length}${kind === 'worker' ? '명' : '대'}을 넣었어요`);
   }
   if (a === 'signall') {

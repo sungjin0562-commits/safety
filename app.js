@@ -1239,7 +1239,8 @@ function sheetHTML(o, urlOf) {
       if (im && im.u) {
         let hh = 0; for (let rr = q.r1; rr <= q.r2; rr++) hh += rh[rr - 1];
         const txt = /사진 부착|사진 넣기|사진 없음/.test(String(val)) ? '' : val;
-        inner = `<div class="pic" style="height:${hh - 3}px">${txt ? `<span>${esc(txt)}</span>` : ''}<img src="${esc(im.u)}" alt=""></div>`;
+        const sg = SIGN_RE.test(String(txt)), al = st.h === 'right' ? 'right' : st.h === 'left' ? 'left' : 'center';
+        inner = `<div class="pic" style="height:${hh - 3}px">${txt ? `<span${sg ? ` style="justify-content:${{ right: 'flex-end', left: 'flex-start', center: 'center' }[al]};padding:0 4px"` : ''}>${esc(txt)}</span>` : ''}<img src="${esc(im.u)}" alt=""${sg ? ` data-sig="${(st.sz || 10) * 4 / 3}|${st.b ? 1 : 0}|${al}"` : ''}></div>`;
       }
       const rs = q.r2 - q.r1 + 1, cs = q.c2 - q.c1 + 1;
       h += `<td${rs > 1 ? ` rowspan="${rs}"` : ''}${cs > 1 ? ` colspan="${cs}"` : ''} style="${css}">${inner}</td>`;
@@ -1248,12 +1249,29 @@ function sheetHTML(o, urlOf) {
   }
   return h + '</table></div>';
 }
+/* '홍길동     (서명)' 처럼 (서명)으로 끝나는 칸: 서명 그림을 (서명) 글자 위에, 이름은 가리지 않고 칸 안에만 → [왼쪽 px, 폭 px] */
+const SIGN_RE = /\(서명\)\s*$/;
+let _mctx; const txtW = (t, px, b) => { const g = (_mctx ||= document.createElement('canvas').getContext('2d')); g.font = `${b ? 700 : 400} ${px}px "Malgun Gothic","맑은 고딕",sans-serif`; return g.measureText(t).width; };
+function signSlot(text, px, bold, align, bw) {
+  const t = String(text).replace(/\s+$/, ''), tw = txtW(t, px, bold), mw = txtW('(서명)', px, bold);
+  const nm = t.replace(/\s*\(서명\)$/, ''), nw = nm.trim() ? txtW(nm, px, bold) : 0;
+  const x0 = align === 'right' ? bw - tw - 4 : align === 'left' ? 4 : (bw - tw) / 2;
+  const cx = x0 + tw - mw / 2, left = nm.trim() ? x0 + nw + 4 : 2, right = bw - 2;
+  const a = Math.max(2, Math.min(cx - mw / 2, Math.max(left, cx - mw * 1.8))), z = Math.min(right, cx + mw * 1.8);
+  return [a, Math.max(mw, z - a), cx];
+}
+function placeSigns(root) {
+  for (const i of $$('img[data-sig]', root)) {
+    const [px, b, al] = i.dataset.sig.split('|'), bw = i.parentElement.clientWidth; if (!bw) continue; const [sx, sw, scx] = signSlot(i.parentElement.querySelector('span')?.textContent || '', +px, b === '1', al, bw);
+    i.dataset.sx = sx; i.dataset.sw = sw; i.dataset.cx = scx; Object.assign(i.style, { left: sx + 'px', width: sw + 'px', right: 'auto' });
+  }
+}
 function renderPreview() {
   const el = $('#pv'); if (!el || !cur) return;
   let outs; try { outs = T[cur.type].out(cur, cfg); } catch (e) { el.innerHTML = `<div class="empty">미리보기를 만들지 못했어요: ${esc(e.message)}</div>`; return; }
   el.innerHTML = `<div class="pv"><div class="pvi">${outs.map(o => sheetHTML(o, refURL)).join('')}</div></div>`;
   const fit = () => { const pv = $('.pv', el), inner = $('.pvi', el); if (!pv || !inner) return; const W = Math.max(...$$('.sheet', inner).map(s => s.offsetWidth)); const k = Math.min(1, (pv.clientWidth - 24) / W); inner.style.transform = `scale(${k})`; inner.style.width = W + 'px'; pv.style.height = (inner.scrollHeight * k + 24) + 'px'; };
-  fit(); pvRO?.disconnect(); pvRO = new ResizeObserver(fit); pvRO.observe(el);
+  placeSigns(el); fit(); pvRO?.disconnect(); pvRO = new ResizeObserver(fit); pvRO.observe(el);
   $$('img', el).forEach(i => i.addEventListener('load', fit, { once: true }));
 }
 
@@ -1379,12 +1397,16 @@ async function toXLSX(outs) {
       const u = urlOf(im.ref); if (!u) continue;
       const q = pR(im.rg), [nw, nh] = await imgSize(u);
       let bw = 0, bh = 0; for (let c = q.c1; c <= q.c2; c++) bw += cpx[c - 1]; for (let r = q.r1; r <= q.r2; r++) bh += rpx[r - 1];
-      const padp = 6, k = Math.min((bw - padp * 2) / nw, (bh - padp * 2) / nh), iw = nw * k, ih = nh * k;
+      const tl = im.rg.split(':')[0], tv = tl in o.set ? o.set[tl] : s.cells[tl]?.v, tst = s.styles[s.cells[tl]?.s] || {};
+      const [sx, sw, scx] = SIGN_RE.test(String(tv ?? '')) ? signSlot(tv, (tst.sz || 10) * 4 / 3, !!tst.b, tst.h === 'right' ? 'right' : tst.h === 'left' ? 'left' : 'center', bw) : [0, bw];
+      const padp = sx ? 3 : 6, k = Math.min((sw - (sx ? 0 : padp * 2)) / nw, (bh - padp * 2) / nh), iw = nw * k, ih = nh * k;
       /* 칸 안의 위치를 '몇 번째 칸 + 칸의 몇 %'로 지정 → 엑셀 화면 배율·DPI가 달라도 칸 밖으로 안 나감 */
-      const at = (px, sizes, i0) => { let i = i0; while (i < sizes.length && px > sizes[i - 1]) { px -= sizes[i - 1]; i++; } return i - 1 + Math.min(0.999, px / sizes[i - 1]); };
-      const ox = (bw - iw) / 2, oy = (bh - ih) / 2;
+      /* exceljs의 소수 칸 지정은 칸 폭 단위를 잘못 계산해 그림이 찌그러짐 → 칸 번호 + EMU 오프셋을 직접 지정 (1px = 9525 EMU) */
+      const at = (px, sizes, i0) => { let i = i0; while (i < sizes.length && px > sizes[i - 1]) { px -= sizes[i - 1]; i++; } return [i - 1, Math.round(Math.min(px, sizes[i - 1] - 1) * 9525)]; };
+      const ox = scx ? Math.min(sx + sw - iw, Math.max(sx, scx - iw / 2)) : sx + (sw - iw) / 2, oy = (bh - ih) / 2;
+      const [c1, c1o] = at(ox, cpx, q.c1), [r1, r1o] = at(oy, rpx, q.r1), [c2, c2o] = at(ox + iw, cpx, q.c1), [r2, r2o] = at(oy + ih, rpx, q.r1);
       const id = wb.addImage({ base64: u, extension: u.startsWith('data:image/png') ? 'png' : 'jpeg' });
-      ws.addImage(id, { tl: { col: at(ox, cpx, q.c1), row: at(oy, rpx, q.r1) }, br: { col: at(ox + iw, cpx, q.c1), row: at(oy + ih, rpx, q.r1) }, editAs: 'twoCell' });
+      ws.addImage(id, { tl: { nativeCol: c1, nativeColOff: c1o, nativeRow: r1, nativeRowOff: r1o }, br: { nativeCol: c2, nativeColOff: c2o, nativeRow: r2, nativeRowOff: r2o }, editAs: 'twoCell' });
     }
   }
   return await wb.xlsx.writeBuffer();
@@ -1401,10 +1423,11 @@ async function toPDF(outs) {
       await Promise.all($$('img', host).map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
       if (document.fonts?.ready) await document.fonts.ready;
       /* PDF 변환기는 object-fit을 모르므로 사진 크기를 직접 맞춤 (비율 유지, 가운데) */
+      placeSigns(host);
       for (const i of $$('.pic img', host)) {
-        const b = i.parentElement, bw = b.clientWidth - 4, bh = b.clientHeight - 4, k = Math.min(bw / (i.naturalWidth || 1), bh / (i.naturalHeight || 1));
+        const b = i.parentElement, sg = i.dataset.sx != null, x0 = sg ? +i.dataset.sx : 2, bw = sg ? +i.dataset.sw : b.clientWidth - 4, bh = b.clientHeight - 4, k = Math.min(bw / (i.naturalWidth || 1), bh / (i.naturalHeight || 1));
         const w = i.naturalWidth * k, h = i.naturalHeight * k;
-        Object.assign(i.style, { inset: 'auto', width: w + 'px', height: h + 'px', left: (2 + (bw - w) / 2) + 'px', top: (2 + (bh - h) / 2) + 'px', objectFit: 'fill' });
+        Object.assign(i.style, { inset: 'auto', width: w + 'px', height: h + 'px', left: (sg ? Math.min(x0 + bw - w, Math.max(x0, +i.dataset.cx - w / 2)) : x0 + (bw - w) / 2) + 'px', top: (2 + (bh - h) / 2) + 'px', objectFit: 'fill' });
       }
       const el = host.firstElementChild, land = o.spec.print.orient === 'landscape';
       const SC = 2, cv = await html2canvas(el, { scale: SC, backgroundColor: '#ffffff', logging: false, scrollX: 0, scrollY: 0, windowWidth: el.scrollWidth + 40 });

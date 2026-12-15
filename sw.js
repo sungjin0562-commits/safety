@@ -1,5 +1,5 @@
 /* 앱 파일을 기기에 보관해 빠르게 열고, 새 버전이 올라오면 자동으로 바꿈 */
-const V = 'safe-202612141329';
+const V = 'safe-202612160731';
 const CORE = ['./', 'index.html', 'app.js', 'specs.json', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(CORE))); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('safe-') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

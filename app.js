@@ -141,10 +141,13 @@ T.tbm = {
 };
 function TBM_CHECKS() { return SPECS ? ['A22', 'F22', 'A23', 'F23', 'A24', 'F24'].map(a => tv('tbm', a)).filter(Boolean) : []; }
 
+/* 위험성 8 이상인데 감소대책이 없거나, 개선 후 위험성이 아직 8 이상(또는 빈칸)이면 '개선 필요' */
+const needFix = x => (x.l || 0) * (x.s || 0) >= 8 && !(String(x.m || '').trim() && x.l2 && +x.l2 < 8);
 T.risk = {
   name: '위험성평가', ico: '위험', desc: '최초 · 정기 · 수시 평가와 공유 서명부',
   title: r => `${r.data.kind}위험성평가 ${dots(r.data.date)}`,
-  sub: r => `${(r.data.rows || []).length}개 항목 · 개선 필요 ${(r.data.rows || []).filter(x => (x.l || 0) * (x.s || 0) >= 8).length}개`,
+  sub: r => { const rows = r.data.rows || [], n = rows.filter(needFix).length, hi = rows.filter(x => (x.l || 0) * (x.s || 0) >= 8).length;
+    return `${rows.length}개 항목 · ` + (n ? `개선 필요 ${n}개` : hi ? `높음 ${hi}개 모두 감소대책 수립` : '개선 필요 없음'); },
   schema: () => [
     { t: 'h', l: '평가 개요' },
     { k: 'kind', l: '평가 구분', t: 'radio', o: ['최초', '정기', '수시'], wide: 1 },
